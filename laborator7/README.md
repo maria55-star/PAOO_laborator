@@ -1,111 +1,127 @@
 # Tema 7 - PAOO
 
-Proiect realizat pentru Lucrarea 7 de la laboratorul de PAOO: supraincarcarea operatorilor, mostenire si functii virtuale, namespaces.
+Proiect realizat pentru Lucrarea 7 de la laboratorul de PAOO.
 
-## Structura proiectului
+## Ce contine aplicatia
+
+Am facut o mica aplicatie cu forme geometrice (cerc, dreptunghi, triunghi) si un „desen" care tine mai multe forme. Cu ea am demonstrat cele 3 subiecte cerute:
+
+1. **Supraincarcarea operatorilor**: clasele `Punct` si `Desen`, inclusiv copy si move assignment.
+2. **Mostenire, functii virtuale, functii pur virtuale, interfete**: `Forma` si cele 3 subclase ale ei.
+3. **Namespaces**: `geometrie`, `geometrie::util` si `editor`.
+
+## Cum am organizat fisierele
 
 ```
 laborator7/
-├── CMakeLists.txt            # proiectul principal: add_subdirectory pentru biblioteca si aplicatie
-├── geometrie/                # biblioteca statica "geometrie"
+├── CMakeLists.txt        -> proiectul principal
+├── geometrie/            -> biblioteca cu clasele
 │   ├── CMakeLists.txt
-│   ├── include/
-│   │   ├── Punct.h           # clasa Punct + operatori, namespace geometrie::util
-│   │   ├── Forme.h           # interfete, clasa abstracta Forma, Cerc, Dreptunghi, Triunghi
-│   │   └── Desen.h           # clasa Desen (Rule of Five), namespace editor
-│   └── src/
-│       ├── Punct.cpp
-│       ├── Forme.cpp
-│       └── Desen.cpp
+│   ├── include/          -> Punct.h, Forme.h, Desen.h
+│   └── src/              -> Punct.cpp, Forme.cpp, Desen.cpp
 └── app/
-    ├── CMakeLists.txt        # executabilul laborator7, link cu geometrie
-    └── main.cpp              # aplicatia demonstrativa
+    ├── CMakeLists.txt
+    └── main.cpp          -> aici se testeaza tot
 ```
+
+Am separat clasele (biblioteca `geometrie`) de `main`, ca sa fie mai ordonat si ca sa folosesc mai multe `CMakeLists.txt`.
 
 ## 1. Supraincarcarea operatorilor
 
-### Clasa `Punct`
+### Punct
 
-* Operatori membri: `+`, `-`, `*` (cu un scalar), `+=`, `-` unar, `==`, `!=`.
-* `operator!=` este scris folosind `==`, ca sa nu poata da rezultate contradictorii.
-* `operator<<` si `operator>>` sunt functii `friend`, non-membre. In `cout << p` operandul din stanga este `ostream`, iar noi nu putem adauga membri in `ostream`.
-* `3 * a` are nevoie de o functie non-membru `operator*(double, const Punct&)`, pentru ca la un operator membru operandul din stanga trebuie sa fie obiectul clasei.
-* `Punct` nu detine resurse (are doar doua `double`), deci `operator=` generat de compilator este corect (Rule of Zero).
-
-### Clasa `Desen`: copy si move assignment
-
-`Desen` tine un vector de pointeri `Forma**` alocat dinamic, iar fiecare forma este o copie facuta cu `clone()`. Pentru ca detine memorie, are nevoie de toate cele 5 functii speciale (Rule of Five):
+Pentru `Punct` am facut operatorii care au sens pentru un punct in plan:
 
 ```cpp
-~Desen();
+Punct a(1, 2), b(4, 6);
+a + b;      // (5, 8)
+b - a;      // (3, 4)
+a * 3;      // (3, 6)
+3 * a;      // (3, 6)
+-a;         // (-1, -2)
+a += b;     // a devine (5, 8)
+a == b;     // false
+cout << a;  // afiseaza (5, 8)
+```
+
+Cateva lucruri pe care le-am retinut:
+
+* `operator<<` nu poate fi membru, pentru ca in `cout << a` in stanga este `cout`, nu un `Punct`. De aceea e functie `friend`.
+* La fel si `3 * a`: in stanga e un numar, deci am nevoie de o functie separata, in afara clasei.
+* `!=` l-am scris folosind `==`, ca sa nu le scriu de doua ori.
+* La `Punct` nu am scris `operator=`, pentru ca nu are pointeri. Cel generat de compilator e suficient.
+
+### Desen (copy + move assignment)
+
+`Desen` tine formele intr-un vector alocat cu `new`. Fiindca are memorie alocata dinamic, are nevoie de toate cele 5 functii speciale (Rule of Five):
+
+```cpp
+~Desen();                                   // destructor
 Desen(const Desen& other);                  // copy constructor
 Desen& operator=(const Desen& other);       // copy assignment
 Desen(Desen&& other) noexcept;              // move constructor
 Desen& operator=(Desen&& other) noexcept;   // move assignment
 ```
 
-**Copy assignment** este varianta clasica:
+**Copy assignment** (`a = b`) face o copie profunda:
 
-1. `if (this == &other) return *this;` (protectie la `a = a`)
-2. intai se copiaza formele lui `other` (`clone()` pentru fiecare)
-3. abia apoi se sterg formele vechi
-4. `return *this;` permite `x = y = casa;`
+1. verific daca nu e `a = a`
+2. **intai** copiez formele lui `b`
+3. **apoi** sterg formele vechi ale lui `a`
+4. `return *this`, ca sa mearga si `x = y = z`
 
-Daca `new` arunca exceptie la pasul 2, obiectul ramane neschimbat, pentru ca nu am sters inca nimic.
+Am copiat inainte sa sterg ca, daca `new` da eroare, obiectul sa ramana cum era.
 
-Copierea este **profunda**: in `main`, o modificare facuta in copie nu se vede in original.
+**Move assignment** (`a = std::move(b)`) nu copiaza nimic, doar „fura" pointerul de la `b`. Dupa mutare, `b` ramane gol (0 forme), dar se poate distruge fara probleme.
 
-**Move constructor si move assignment** nu copiaza nimic. Preiau pointerul cu `std::exchange` si lasa sursa goala, dar valida (`nullptr`, `0` forme), ca destructorul ei sa poata rula fara probleme. Ambele sunt `noexcept`. Move assignment-ul are si el protectie la `a = std::move(a)`.
+In `main` se vede cand se apeleaza fiecare:
 
 ```cpp
-tinta = std::move(mutat);     // move assignment (rvalue obtinut cu std::move)
-tinta = casa + gradina;       // rezultatul lui + este temporar => tot move assignment
+Desen copie(casa);          // copy constructor
+altul = casa;               // copy assignment
+Desen mutat(std::move(x));  // move constructor
+tinta = std::move(mutat);   // move assignment
+tinta = casa + gradina;     // tot move assignment, pentru ca rezultatul lui + e temporar
 ```
 
-Alti operatori ai clasei `Desen`:
+Alti operatori de la `Desen`: `+=` (adauga o forma), `+` (uneste doua desene), `[]` (forma de pe pozitia i, arunca exceptie daca indexul e gresit) si `<<` (afiseaza desenul).
 
-* `+=` adauga o copie a unei forme si returneaza `Desen&`, ca sa se poata inlantui.
-* `+` creeaza un desen nou din doua desene.
-* `[]` are doua versiuni, `const` si non-`const`. Returneaza referinta si arunca `std::out_of_range` la un index gresit.
-* `<<` afiseaza tot desenul.
+## 2. Mostenire si functii virtuale
 
-## 2. Mostenire, functii virtuale, functii pur virtuale, interfete
+Ierarhia de clase:
 
 ```
-   IDesenabil      IMasurabil        <- interfete (doar functii pur virtuale)
-         \            /
-          \          /
-            Forma                    <- clasa abstracta
-          /   |    \
-      Cerc Dreptunghi Triunghi       <- 3 subclase concrete
+ IDesenabil   IMasurabil     <- interfete
+       \         /
+         Forma               <- clasa abstracta
+       /   |    \
+   Cerc Dreptunghi Triunghi
 ```
 
-* **Interfete**: `IDesenabil` (`deseneaza`) si `IMasurabil` (`aria`, `perimetru`) au doar functii pur virtuale si un destructor virtual (`= default`).
-* **Clasa abstracta** `Forma`: mosteneste ambele interfete (mostenire multipla) si are date membre (`nume`, `pozitie`), dar declara si functii pur virtuale proprii (`tip()`, `clone()`). Din acest motiv nu se pot crea obiecte `Forma`.
-* **Functie virtuala (nepura)**: `muta()` are o implementare in `Forma`, iar `Triunghi` o suprascrie, pentru ca trebuie sa mute toate cele trei varfuri. In versiunea suprascrisa se apeleaza si `Forma::muta()`.
-* **Subclase**: `Cerc`, `Dreptunghi` si `Triunghi` implementeaza functiile pur virtuale. Toate suprascrierile sunt marcate cu `override`.
-* **Dynamic binding**: `Forma::deseneaza()` apeleaza `tip()`, `aria()` si `perimetru()`, care sunt virtuale, deci se executa versiunea subclasei reale.
-* **Destructor virtual**: in `main` se face `delete` printr-un pointer `IMasurabil*`, iar in output apar `~Cerc` si apoi `~Forma`. Fara destructor virtual, `~Cerc` nu s-ar apela.
-* **`clone()`** este un "constructor de copiere virtual". `Desen` il foloseste ca sa copieze formele fara sa stie ce tip au.
+* **Interfete**: `IDesenabil` si `IMasurabil` au doar functii pur virtuale (`= 0`). Ele spun doar *ce* trebuie sa stie sa faca o clasa, nu *cum*.
+* **Clasa abstracta** `Forma`: are si date (nume, pozitie), dar si functii pur virtuale. De aceea nu pot scrie `Forma f;`, ci doar `Cerc`, `Dreptunghi` sau `Triunghi`.
+* **Subclasele** implementeaza `aria()`, `perimetru()` etc. Am pus `override` la toate, ca sa ma anunte compilatorul daca gresesc semnatura.
+* **Functie virtuala care nu e pura**: `muta()` are deja implementare in `Forma`, dar `Triunghi` o rescrie, pentru ca trebuie mutate toate cele 3 varfuri.
+* **Polimorfism**: daca am un `Forma*` care arata spre un `Cerc`, se apeleaza `aria()` de la `Cerc`, nu de la `Forma`.
+* **Destructor virtual**: cand fac `delete` printr-un pointer la clasa de baza, se apeleaza intai `~Cerc`, apoi `~Forma` (se vede in output). Fara `virtual` s-ar apela doar `~Forma`.
+* `clone()` imi da o copie a formei, fara sa stiu ce tip e. O folosesc in `Desen` cand copiez formele.
 
 ## 3. Namespaces
 
-* `geometrie`: `Punct`, interfetele si formele. Namespace-ul este **redeschis** in mai multe fisiere (`Punct.h`, `Forme.h`).
-* `geometrie::util`: **namespace imbricat** cu `PI` si `rotunjeste()`.
-* `editor`: clasa `Desen`, separata de partea de geometrie.
-* **namespace fara nume** in `Desen.cpp`: constanta `CAPACITATE_INITIALA` si functia `log` sunt vizibile doar in acel fisier.
+* `geometrie`: aici sunt `Punct` si formele.
+* `geometrie::util`: un namespace in alt namespace, cu `PI` si o functie de rotunjire.
+* `editor`: aici e clasa `Desen`.
+* In `Desen.cpp` am un namespace **fara nume**, pentru functii folosite doar in fisierul acela.
 * In `main.cpp`:
-  * **alias**: `namespace geo = geometrie;`
-  * **using declaration**: `using geometrie::Punct;` aduce doar numele `Punct`, nu tot namespace-ul.
-  * **nume calificate**: `editor::Desen`, `geo::util::rotunjeste`.
-* In headere nu este folosit `using namespace std;`, pentru ca s-ar propaga in toate fisierele care le includ.
+  * `namespace geo = geometrie;` este un alias, ca sa scriu mai scurt.
+  * `using geometrie::Punct;` aduce doar `Punct`, nu tot namespace-ul.
+* In fisierele `.h` nu am pus `using namespace std;`, pentru ca s-ar „lipi" de orice fisier care le include.
 
 ## CMake
 
-* `laborator7/CMakeLists.txt` seteaza standardul C++17 si adauga cele doua subdirectoare.
-* `geometrie/CMakeLists.txt` creeaza biblioteca statica `geometrie`. Folderul `include` este `PUBLIC`, deci cine face link cu biblioteca il primeste automat.
-* `app/CMakeLists.txt` creeaza executabilul `laborator7` si face `target_link_libraries(... geometrie)`.
-* Warning-urile sunt activate (`-Wall -Wextra`, respectiv `/W4` pe MSVC).
+* `CMakeLists.txt` din `laborator7` seteaza C++17 si include cele doua foldere cu `add_subdirectory`.
+* `geometrie/CMakeLists.txt` face o biblioteca (`add_library`) din fisierele `.cpp`.
+* `app/CMakeLists.txt` face executabilul si il leaga de biblioteca (`target_link_libraries`).
 
 ## Cum se ruleaza
 
@@ -118,6 +134,4 @@ cmake --build .
 ./app/laborator7
 ```
 
-Mesajele afisate de `Desen` (`copy constructor`, `move assignment` etc.) si de destructori arata ce functie speciala se apeleaza si cand.
-
-Am verificat si cu `valgrind --leak-check=full`: nu exista memory leaks.
+Mesajele din output (`copy constructor`, `move assignment`, destructorii) arata ce functie se apeleaza si cand. Am verificat si cu valgrind: nu exista memory leaks.
